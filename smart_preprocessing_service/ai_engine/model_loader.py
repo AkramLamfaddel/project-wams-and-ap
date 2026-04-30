@@ -1,154 +1,157 @@
 """
-Model Loader & Predictor
-Loads the PyTorch model and runs predictions.
-Falls back to mock predictions when no model is available.
+Model loader for VGG16 ELA model
 """
+
 import os
 import logging
-import random
 import numpy as np
-from . import config
+from tensorflow.keras.models import load_model as keras_load_model
 
 logger = logging.getLogger(__name__)
 
-# Global model cache — loaded once, reused for all requests
-_model = None
-_model_loaded = False
+MODEL_PATH = os.path.join(os.path.dirname(__file__), "models", "vgg16_ela_best.h5")
+
+model = None
+MODEL_LOADED = False
 
 
-def _load_pytorch_model():
-    """Load the PyTorch model from disk. Returns None if unavailable."""
-    global _model, _model_loaded
-
-    if _model_loaded:
-        return _model
-
-    if not os.path.exists(config.MODEL_PATH):
-        logger.warning(f"Model file not found: {config.MODEL_PATH}")
-        logger.info("Running in MOCK MODE — predictions are simulated.")
-        _model_loaded = True
-        return None
+def load_model():
+    """Load the Keras model"""
+    global model, MODEL_LOADED
 
     try:
-        import torch
-        import torch.nn as nn
-        from torchvision import models
+        if not os.path.exists(MODEL_PATH):
+            logger.warning(f"Model file not found at {MODEL_PATH} → MOCK mode")
+            # Liste des fichiers dans le dossier models
+            models_dir = os.path.dirname(MODEL_PATH)
+            if os.path.exists(models_dir):
+                files = os.listdir(models_dir)
+                logger.info(f"Files in models directory: {files}")
+            else:
+                logger.error(f"Models directory does not exist: {models_dir}")
+            MODEL_LOADED = False
+            return get_model_status()
 
-        # Build the model architecture
-        if config.MODEL_ARCH == 'resnet18':
-            model = models.resnet18(weights=None)
-            model.fc = nn.Linear(model.fc.in_features, config.NUM_CLASSES)
-        elif config.MODEL_ARCH == 'mobilenet_v2':
-            model = models.mobilenet_v2(weights=None)
-            model.classifier[1] = nn.Linear(model.classifier[1].in_features, config.NUM_CLASSES)
-        elif config.MODEL_ARCH == 'efficientnet_b0':
-            model = models.efficientnet_b0(weights=None)
-            model.classifier[1] = nn.Linear(model.classifier[1].in_features, config.NUM_CLASSES)
-        else:
-            logger.error(f"Unknown model architecture: {config.MODEL_ARCH}")
-            _model_loaded = True
-            return None
+        logger.info(f"Loading model from {MODEL_PATH}")
+        logger.info(f"File size: {os.path.getsize(MODEL_PATH)} bytes")
+        
+        model = keras_load_model(MODEL_PATH)
+        MODEL_LOADED = True
 
-        # Load trained weights
-        state_dict = torch.load(config.MODEL_PATH, map_location=torch.device('cpu'), weights_only=True)
-        model.load_state_dict(state_dict)
-        model.eval()
-
-        _model = model
-        _model_loaded = True
-        logger.info(f"Model loaded successfully: {config.MODEL_ARCH} from {config.MODEL_PATH}")
-        return model
-
-    except ImportError:
-        logger.error("PyTorch not installed. Install with: pip install torch torchvision")
-
-        _model_loaded = True
-        return None
-    except Exception as e:
-        logger.error(f"Failed to load model: {e}")
-
-        _model_loaded = True
-        return None
-
-
-def predict(preprocessed_image):
-    """
-    Run prediction on a preprocessed image.
-
-    Args:
-        preprocessed_image: numpy array of shape (1, 3, 224, 224)
-
-    Returns:
-        dict with 'is_modified', 'confidence', 'class_name', 'probabilities'
-    """
-    model = _load_pytorch_model()
-
-    if model is None or config.MOCK_MODE:
-        return _mock_predict()
-
-    try:
-        import torch
-
-        # Convert numpy to torch tensor
-        tensor = torch.FloatTensor(preprocessed_image)
-
-        # Run inference (no gradient computation)
-        with torch.no_grad():
-            output = model(tensor)
-            probabilities = torch.softmax(output, dim=1).numpy()[0]
-
-        # Class 0 = Fake, Class 1 = Real
-        predicted_class = int(np.argmax(probabilities))
-        confidence = float(probabilities[predicted_class]) * 100
-
-        is_modified = predicted_class == 0  # 0 = Fake (manipulated)
-
-
-        return {
-            'is_modified': is_modified,
-            'confidence': round(confidence, 2),
-            'class_name': config.CLASS_NAMES[predicted_class],
-            'probabilities': {
-                'fake': round(float(probabilities[0]) * 100, 2),
-                'real': round(float(probabilities[1]) * 100, 2),
-            },
-            'model': config.MODEL_ARCH,
-            'mock': False,
-        }
+        logger.info("Keras model loaded successfully from VGG16 ELA")
+        return get_model_status()
 
     except Exception as e:
-        logger.error(f"Prediction error: {e}")
-        return _mock_predict()
-
-
-def _mock_predict():
-    """Return simulated prediction for testing when no model is loaded."""
-    fake_prob = random.uniform(0.1, 0.9)
-    real_prob = 1.0 - fake_prob
-    is_modified = fake_prob > 0.5
-
-    return {
-        'is_modified': is_modified,
-        'confidence': round(max(fake_prob, real_prob) * 100, 2),
-        'class_name': 'fake' if is_modified else 'real',
-        'probabilities': {
-            'real': round(real_prob * 100, 2),
-            'fake': round(fake_prob * 100, 2),
-        },
-        'model': 'mock',
-        'mock': True,
-    }
-
+        logger.error(f"Failed to load model: {e}", exc_info=True)
+        MODEL_LOADED = False
+        return get_model_status()
 
 def get_model_status():
-    """Return current model status for health checks."""
+    """Get current model status"""
     return {
-        'model_loaded': _model is not None,
-        'model_path': config.MODEL_PATH,
-        'model_exists': os.path.exists(config.MODEL_PATH),
-        'model_arch': config.MODEL_ARCH,
-        'mock_mode': config.MOCK_MODE or _model is None,
-        'input_size': config.INPUT_SIZE,
-        'num_classes': config.NUM_CLASSES,
-        'class_names': config.CLASS_NAMES,
+        "model_loaded": MODEL_LOADED,
+        "model_path": MODEL_PATH if os.path.exists(MODEL_PATH) else None,
+        "model_type": "vgg16_ela",
+        "mock_mode": not MODEL_LOADED
     }
+
+
+def predict(preprocessed_image, threshold=0.5):
+    """
+    Make prediction on preprocessed image
+    """
+    try:
+        if not MODEL_LOADED:
+            logger.warning("Using mock prediction (model not loaded)")
+            return {
+                "is_modified": False,
+                "confidence": 1.0,
+                "class_name": "REAL",
+                "probabilities": {"REAL": 1.0, "FAKE": 0.0},
+                "model": "vgg16_ela_mock",
+                "mock": True
+            }
+
+        # Make prediction
+        predictions = model.predict(preprocessed_image, verbose=0)
+        
+        # AJOUTEZ CE LOG POUR DEBUG :
+        logger.info(f"=== PREDICTION DEBUG ===")
+        logger.info(f"Predictions type: {type(predictions)}")
+        logger.info(f"Predictions: {predictions}")
+        logger.info(f"Raw predictions shape: {predictions.shape}")
+        logger.info(f"Raw predictions value: {predictions}")
+        
+        predictions = predictions[0]  # Enlève la dimension batch
+        
+        # Debug plus détaillé
+        if hasattr(predictions, 'shape'):
+            logger.info(f"Predictions after squeeze: shape={predictions.shape}, values={predictions}")
+        
+        # Cas 1: Sortie scalaire (1 neurone de sortie)
+        if np.isscalar(predictions) or predictions.shape == ():
+            pred_value = float(predictions)
+            is_modified = pred_value > threshold
+            confidence = pred_value if is_modified else 1 - pred_value
+            
+            return {
+                "is_modified": is_modified,
+                "confidence": float(confidence),
+                "class_name": "FAKE" if is_modified else "REAL",
+                "probabilities": {
+                    "REAL": float(1 - pred_value),
+                    "FAKE": float(pred_value)
+                },
+                "model": "vgg16_ela",
+                "mock": False,
+                "raw_probability": round(pred_value, 4)
+            }
+        
+        # Cas 2: 2 neurones de sortie (softmax)
+        elif len(predictions) == 2:
+            prob_fake = float(predictions[1])
+            prob_real = float(predictions[0])
+            is_modified = prob_fake > threshold
+            
+            return {
+                "is_modified": is_modified,
+                "confidence": float(prob_fake if is_modified else prob_real),
+                "class_name": "FAKE" if is_modified else "REAL",
+                "probabilities": {
+                    "REAL": prob_real,
+                    "FAKE": prob_fake
+                },
+                "model": "vgg16_ela",
+                "mock": False,
+                "raw_probability": round(prob_fake, 4)
+            }
+        
+        # Cas 3: 1 neurone mais format différent
+        else:
+            pred_value = float(predictions[0]) if len(predictions) > 0 else 0.5
+            is_modified = pred_value > threshold
+            
+            return {
+                "is_modified": is_modified,
+                "confidence": 1.0,
+                "class_name": "FAKE" if is_modified else "REAL",
+                "probabilities": {
+                    "REAL": 1.0 if not is_modified else 0.0,
+                    "FAKE": 1.0 if is_modified else 0.0
+                },
+                "model": "vgg16_ela",
+                "mock": False,
+                "raw_probability": round(pred_value, 4)
+            }
+
+    except Exception as e:
+        logger.error(f"Prediction error: {e}", exc_info=True)
+        return {
+            "is_modified": False,
+            "confidence": 0.0,
+            "class_name": "ERROR",
+            "probabilities": {},
+            "model": "error",
+            "mock": True,
+            "error": str(e)
+        }

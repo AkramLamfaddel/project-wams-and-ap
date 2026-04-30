@@ -1,40 +1,34 @@
-# ═══════════════════════════════════════════════════════════════
-# AI Model Configuration
-# Change these values when you receive the trained model.
-# ═══════════════════════════════════════════════════════════════
 import os
+"""
+Configuration for AI Engine
+"""
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-
-# ─── Model File ──────────────────────────────────────────────
-# Drop your .pth file in the "models/" folder and update this path.
-MODEL_PATH = os.path.join(BASE_DIR, 'models', 'model.pth')
-
-# ─── Model Architecture ─────────────────────────────────────
-# Options: "resnet18", "mobilenet_v2", "efficientnet_b0"
-# Must match what your teammate used during training.
-MODEL_ARCH = 'efficientnet_b0'
-
-# ─── Input Parameters ───────────────────────────────────────
-# These MUST match what was used during training.
-INPUT_SIZE = 224                    # Image will be resized to INPUT_SIZE x INPUT_SIZE
-NUM_CLASSES = 2                     # 0 = Fake (manipulated), 1 = Real (authentic)
-CLASS_NAMES = ['fake', 'real']      # Labels for each class index (0 = Fake, 1 = Real)
-
-# ─── ImageNet Normalization ──────────────────────────────────
-# Standard values used by ALL pretrained models (ResNet, MobileNet, EfficientNet).
-# Do NOT change unless your teammate used custom normalization.
+# Model configuration
+INPUT_SIZE = 224
 NORMALIZE_MEAN = [0.485, 0.456, 0.406]
 NORMALIZE_STD = [0.229, 0.224, 0.225]
 
-# ─── Prediction Thresholds ───────────────────────────────────
-# Confidence above this threshold = "confident prediction"
-CONFIDENCE_THRESHOLD = 0.5
+# Image preprocessing
+SUPPORTED_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.bmp', '.tiff', '.webp']
+SUPPORTED_MIME_TYPES = [
+    'image/jpeg', 'image/png', 'image/webp',
+    'image/bmp', 'image/tiff', 'image/gif'
+]
 
-# ─── Mock Mode ───────────────────────────────────────────────
-# When True OR when model.pth doesn't exist, returns mock predictions for testing.
-# Set to False once you have the real model.
+# RabbitMQ configuration
+RABBITMQ_HOST = os.getenv('RABBITMQ_HOST', 'rabbitmq')
+RABBITMQ_PORT = int(os.getenv('RABBITMQ_PORT', 5672))
+RABBITMQ_USER = os.getenv('RABBITMQ_USER', 'guest')
+RABBITMQ_PASSWORD = os.getenv('RABBITMQ_PASSWORD', 'guest')
+RABBITMQ_QUEUE = os.getenv('RABBITMQ_QUEUE', 'image_analysis_queue')
 
-MOCK_MODE = False
-# MOCK_MODE = not os.path.exists(MODEL_PATH)
+# Consul configuration
+CONSUL_HOST = os.getenv('CONSUL_HOST', 'consul')
+CONSUL_PORT = int(os.getenv('CONSUL_PORT', 8500))
+SERVICE_NAME = 'ai-service'
+SERVICE_PORT = int(os.getenv('AI_SERVICE_PORT', 8004))
 
+# Model paths
+MODEL_DIR = os.path.join(os.path.dirname(__file__), 'models')
+MODEL_FILENAME = 'vgg16_ela_best.h5'
+MODEL_PATH = os.path.join(MODEL_DIR, MODEL_FILENAME)

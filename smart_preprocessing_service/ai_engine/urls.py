@@ -5,4 +5,5 @@ urlpatterns = [
     path('analyze/', views.analyze_image, name='analyze'),
     path('health/', views.health_check, name='health'),
     path('status/', views.model_status, name='status'),
+    path('reload/', views.reload_model, name='reload'),
 ]

@@ -1,18 +1,18 @@
 """
 AI Analysis API Endpoints
-POST /api/analyze/  — Analyze an image for manipulation
-GET  /api/health/   — Service health check
-GET  /api/status/   — Model status and configuration
 """
+
 import time
 import logging
+import mimetypes
 from rest_framework.decorators import api_view, permission_classes, parser_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
 
 from .preprocessing import preprocess_image, get_image_info
-from .model_loader import predict, get_model_status
+from .model_loader import predict, load_model, get_model_status
+from . import config
 
 logger = logging.getLogger(__name__)
 
@@ -22,75 +22,115 @@ logger = logging.getLogger(__name__)
 @parser_classes([MultiPartParser])
 def analyze_image(request):
     """
-    Analyze an image for tampering/manipulation.
-
-    Expects: multipart/form-data with 'image' file field.
-    Returns: {is_modified, confidence, class_name, probabilities, ...}
+    Analyze image for manipulation detection
     """
     image_file = request.FILES.get('image')
-    if not image_file:
-        return Response({'error': 'No image file provided. Send as "image" field.'}, status=400)
+    # Changer la valeur par défaut de 'false' à 'true'
+    use_ela = request.GET.get('ela', 'true').lower() == 'true'  # ← ICI
 
-    # Validate file type — check content_type, fallback to filename extension
-    import mimetypes
-    allowed_types = ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/bmp', 'image/tiff']
+    if not image_file:
+        return Response(
+            {'error': 'No image file provided (field: image)'},
+            status=400
+        )
+
+    # Validate file type
     content_type = image_file.content_type
     if not content_type or content_type == 'application/octet-stream':
         content_type = mimetypes.guess_type(image_file.name)[0] or ''
-    if content_type not in allowed_types:
-        return Response({'error': f'Unsupported image type: {content_type}'}, status=400)
+
+    if content_type not in config.SUPPORTED_MIME_TYPES:
+        return Response(
+            {'error': f'Unsupported image type: {content_type}'},
+            status=400
+        )
 
     try:
         start_time = time.time()
 
-        # Get original image info
+        # Get image info
         image_info = get_image_info(image_file)
         image_file.seek(0)
 
-        # Preprocess (resize, normalize, convert to tensor format)
-        preprocessed = preprocess_image(image_file)
+        # Preprocess image - utiliser ELA si demandé
+        if use_ela:
+            from .preprocessing import preprocess_image_ela  # Import ici pour éviter circular
+            preprocessed = preprocess_image_ela(image_file)
+        else:
+            preprocessed = preprocess_image(image_file)
 
-        # Run prediction
+        # Make prediction
         result = predict(preprocessed)
 
         processing_time = round(time.time() - start_time, 3)
 
         response = {
-            'is_modified': result['is_modified'],
-            'confidence': result['confidence'],
-            'class_name': result['class_name'],
-            'probabilities': result['probabilities'],
-            'model': result['model'],
-            'mock': result['mock'],
-            'image_info': image_info,
-            'processing_time_seconds': processing_time,
+            "success": True,
+            "is_modified": result["is_modified"],
+            "confidence": result["confidence"],
+            "class_name": result["class_name"],
+            "probabilities": result["probabilities"],
+            "model": result.get("model", "vgg16_ela"),
+            "mock": result.get("mock", False),
+            "image_info": image_info,
+            "processing_time_seconds": processing_time,
+            "ela_enabled": use_ela
         }
 
+        if "error" in result:
+            response["error"] = result["error"]
+
         logger.info(
-            f"Analysis complete: {'FAKE' if result['is_modified'] else 'REAL'} "
-            f"({result['confidence']}%) in {processing_time}s "
-            f"[{'MOCK' if result['mock'] else 'MODEL'}]"
+            f"Analysis complete: {result['class_name']} "
+            f"(confidence: {result['confidence']}) in {processing_time}s"
         )
 
         return Response(response)
 
     except Exception as e:
-        logger.error(f"Analysis failed: {e}")
-        return Response({'error': f'Analysis failed: {str(e)}'}, status=500)
+        logger.error(f"Analysis failed: {str(e)}", exc_info=True)
+        return Response(
+            {
+                "success": False,
+                "error": str(e)
+            },
+            status=500
+        )
 
 
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def health_check(request):
-    """Service health check."""
+    """Service health check"""
+    model_status = get_model_status()
     return Response({
-        'status': 'healthy',
-        'service': 'smart_preprocessing_service',
+        "status": "healthy",
+        "service": "ai-service",
+        "model_loaded": model_status["model_loaded"],
+        "mock_mode": model_status["mock_mode"]
     })
 
 
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def model_status(request):
-    """Return current model configuration and status."""
+    """Get model status endpoint"""
     return Response(get_model_status())
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def reload_model(request):
+    """Reload the model (admin endpoint)"""
+    try:
+        status = load_model()
+        return Response({
+            "success": True,
+            "message": "Model reloaded",
+            "status": status
+        })
+    except Exception as e:
+        return Response({
+            "success": False,
+            "error": str(e)
+        }, status=500)
